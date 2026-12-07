@@ -94,6 +94,7 @@ For superseded, covered, deferred and ignored PRs:
 Every merge changes the lockfile on `main`, so the other open PRs usually need a rebase. For each approved merge, in the order shown in the table:
 1. `gh pr view <N> --json mergeable,mergeStateStatus,statusCheckRollup`.
 2. If it is clean and every check passes: `gh pr merge <N> --squash`. Don't delete the branch (Dependabot manages its own branches).
+   - **Approving (`--dependabot` only):** if the PRs were selected with `--dependabot` and one is `BLOCKED` only because it needs an approving review (`reviewDecision` is `REVIEW_REQUIRED`), approve it as the session's `gh` account just before merging: `gh pr review <N> --approve --body "Approved after triage by orchestrate-prs (<verdict>: <reason>)."`. This works when the session runs as an account other than Dependabot, such as a bot account set through `GH_TOKEN`. Wait a few seconds after approving, until `reviewDecision` is `APPROVED`. If you merge sooner, GitHub refuses with "the base branch policy prohibits the merge". Approve only the PRs approved at the verdict checkpoint. When PRs were selected by number or with `--author`, never approve: report a blocked PR as waiting for the user's review. Never use `gh pr merge --admin`.
 3. If it conflicts or is behind: Dependabot rebases its PRs on its own after `main` changes. Move on to the next PR and come back to this one. If it still conflicts about 10 minutes later, comment `@dependabot rebase` (the only @mention this skill may post).
 4. To wait for a rebase and CI, use Monitor with an until-loop on `gh pr view <N> --json mergeable,statusCheckRollup` (timeout about 20 minutes). Don't sleep in the foreground.
 5. If CI fails after a rebase, don't merge. Report that PR and continue with the rest.
@@ -120,7 +121,8 @@ If any PR was marked ignore-major, create one tracking issue that lists the entr
    - worktrees left behind, and the cleanup result
 
 ## Rules
-- Never merge, close, comment, push, create issues or PRs, or edit labels without approval at a checkpoint. Approval covers only the actions listed at that checkpoint.
+- Never merge, close, comment, push, create issues or PRs, edit labels, or approve PRs without approval at a checkpoint. Approval covers only the actions listed at that checkpoint.
+- Approve PRs only in a `--dependabot` run, and only Dependabot PRs approved for merge (step 5b).
 - Never push to a Dependabot branch. Fixes go on a new branch.
 - Never run destructive git commands (force push, reset --hard, branch deletion, `git worktree remove --force`). The one exception is the `clean-worktrees` script.
 - Never edit lockfiles or manifests yourself. Subagents make changes, and Dependabot rebases its own PRs.
