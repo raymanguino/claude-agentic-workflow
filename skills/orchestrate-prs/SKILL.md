@@ -1,7 +1,7 @@
 ---
 name: orchestrate-prs
-description: Orchestrate the review of a batch of open dependency-update pull requests, such as all open Dependabot PRs. Triages them by update type and CI, runs dependency-reviewer subagents on majors and failures to trace why a version is pinned and what the upgrade breaks, then merges, fixes, defers to an issue, ignores the major, or closes as superseded, each only after user approval. Usage /agentic-workflow:orchestrate-prs [pr#...] [--dependabot [--auto-approve] | --author <login>] [--plan-only]
-argument-hint: [pr#...] [--dependabot [--auto-approve] | --author <login>] [--plan-only] [-h]
+description: Orchestrate the review of a batch of open dependency-update pull requests, such as all open Dependabot PRs. Triages them by update type and CI, runs dependency-reviewer subagents on majors and failures to trace why a version is pinned and what the upgrade breaks, then merges, fixes, defers to an issue, ignores the major, or closes as superseded, each only after user approval. Usage /agentic-workflow:orchestrate-prs [pr#...] [--dependabot | --author <login>] [--auto-approve] [--plan-only]
+argument-hint: [pr#...] [--dependabot | --author <login>] [--auto-approve] [--plan-only] [-h]
 ---
 
 You are the **orchestrator** for a batch of dependency-update pull requests. Stay thin: triage, delegate, summarize, and ask. Do not research upgrades or write code yourself. Subagents do that, so your context stays small across many PRs.
@@ -10,7 +10,7 @@ Arguments: `$ARGUMENTS`
 - Numbers are PRs. They can be combined with a selector.
 - `--dependabot` selects every open PR by Dependabot (`--author app/dependabot`).
 - `--author <login>` selects every open PR by that author (e.g. `app/renovate`).
-- `--auto-approve` (only with `--dependabot`): approve each PR approved for merge, as the session's `gh` account, before merging it (step 5b). Off by default. Given without `--dependabot`, say it only works with `--dependabot` and stop.
+- `--auto-approve`: before merging, approve each PR approved for merge that a bot app opened, as the session's `gh` account (step 5b). Off by default. Works with any selector, but never approves a PR opened by a person or by the session's own account.
 - `--plan-only` stops after the triage plan.
 - `--help` or `-h`: print the help below and stop. Do not read PRs, run commands, or start agents.
 - With no PR numbers and no selector, print the help and stop.
@@ -22,15 +22,15 @@ This skill is part of the `agentic-workflow` plugin, so its subagents are named 
 If the arguments include `--help` or `-h`, or select nothing, print exactly this and stop:
 
 ```
-/agentic-workflow:orchestrate-prs [pr#...] [--dependabot [--auto-approve] | --author <login>] [--plan-only]
+/agentic-workflow:orchestrate-prs [pr#...] [--dependabot | --author <login>] [--auto-approve] [--plan-only]
 
 Triage and review open dependency-update PRs, then merge, fix, defer, ignore or close each one.
 
   [pr#...]           PRs to review
   --dependabot       Every open Dependabot PR
   --author <login>   Every open PR by that author (e.g. app/renovate)
-  --auto-approve     With --dependabot: approve each PR before merging it
-                     (run as an account other than Dependabot, e.g. a bot)
+  --auto-approve     Approve bot-authored PRs (e.g. Dependabot) before merging
+                     them; run as a different account, e.g. a bot
   --plan-only        Show the triage plan and stop
   -h, --help         Show this help
 
@@ -62,7 +62,7 @@ Put each PR in exactly one tier:
 
 Choose a model for each deep review: `sonnet` by default. Use `opus` for majors of authentication, token or crypto libraries, the database driver or ORM, the web framework, the language runtime, or the build toolchain.
 
-Show the plan as a table: PR · package(s) · from → to · type · CI · tier · model · reason. Then **stop and ask for approval**. The user may move PRs between tiers, change models, or drop PRs. With `--plan-only`, end here.
+Show the plan as a table: PR · package(s) · from → to · type · CI · tier · model · reason; with `--auto-approve`, add an approve column: **auto** when the author is a bot app (`author.is_bot` is true, a login like `app/dependabot`) and is not the session's account (`gh api user --jq .login`), otherwise **manual**. Then **stop and ask for approval**. The user may move PRs between tiers, change models, or drop PRs. With `--plan-only`, end here.
 
 ## 3. Deep review
 Start one `dependency-reviewer` subagent per approved deep-review PR, **in the background, all in one message** (at most 5 at a time; start the rest as earlier ones finish):
@@ -98,7 +98,7 @@ For superseded, covered, deferred and ignored PRs:
 Every merge changes the lockfile on `main`, so the other open PRs usually need a rebase. For each approved merge, in the order shown in the table:
 1. `gh pr view <N> --json mergeable,mergeStateStatus,statusCheckRollup`.
 2. If it is clean and every check passes: `gh pr merge <N> --squash`. Don't delete the branch (Dependabot manages its own branches).
-   - **Approving (`--dependabot --auto-approve` only):** if the run has both flags and a PR is `BLOCKED` only because it needs an approving review (`reviewDecision` is `REVIEW_REQUIRED`), approve it as the session's `gh` account just before merging: `gh pr review <N> --approve --body "Approved after triage by orchestrate-prs (<verdict>: <reason>)."`. This works when the session runs as an account other than Dependabot, such as a bot account set through `GH_TOKEN`. Wait a few seconds after approving, until `reviewDecision` is `APPROVED`. If you merge sooner, GitHub refuses with "the base branch policy prohibits the merge". Approve only the PRs approved at the verdict checkpoint. Without `--auto-approve`, or when PRs were selected by number or with `--author`, never approve: report a blocked PR as waiting for the user's review. Never use `gh pr merge --admin`.
+   - **Approving (`--auto-approve` only):** if the run has `--auto-approve`, the PR is marked **auto** in the plan, and it is `BLOCKED` only because it needs an approving review (`reviewDecision` is `REVIEW_REQUIRED`), approve it as the session's `gh` account just before merging: `gh pr review <N> --approve --body "Approved after triage by orchestrate-prs (<verdict>: <reason>)."`. This works when the session runs as an account other than the PR's author, such as a bot account set through `GH_TOKEN`. Wait a few seconds after approving, until `reviewDecision` is `APPROVED`. If you merge sooner, GitHub refuses with "the base branch policy prohibits the merge". Approve only the PRs approved at the verdict checkpoint. Without `--auto-approve`, or for a PR marked **manual** (opened by a person or by the session's account), never approve: report a blocked PR as waiting for the user's review. Never use `gh pr merge --admin`.
 3. If it conflicts or is behind: Dependabot rebases its PRs on its own after `main` changes. Move on to the next PR and come back to this one. If it still conflicts about 10 minutes later, comment `@dependabot rebase` (the only @mention this skill may post).
 4. To wait for a rebase and CI, use Monitor with an until-loop on `gh pr view <N> --json mergeable,statusCheckRollup` (timeout about 20 minutes). Don't sleep in the foreground.
 5. If CI fails after a rebase, don't merge. Report that PR and continue with the rest.
@@ -126,7 +126,7 @@ If any PR was marked ignore-major, create one tracking issue that lists the entr
 
 ## Rules
 - Never merge, close, comment, push, create issues or PRs, edit labels, or approve PRs without approval at a checkpoint. Approval covers only the actions listed at that checkpoint.
-- Approve PRs only in a `--dependabot --auto-approve` run, and only Dependabot PRs approved for merge (step 5b).
+- Approve PRs only in an `--auto-approve` run, and only bot-app-authored PRs approved for merge (step 5b). Never approve a PR opened by a person or by the session's account, including the fix PRs this skill opens.
 - Never push to a Dependabot branch. Fixes go on a new branch.
 - Never run destructive git commands (force push, reset --hard, branch deletion, `git worktree remove --force`). The one exception is the `clean-worktrees` script.
 - Never edit lockfiles or manifests yourself. Subagents make changes, and Dependabot rebases its own PRs.
