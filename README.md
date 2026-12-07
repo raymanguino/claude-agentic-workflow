@@ -43,7 +43,7 @@ Every skill takes `-h` for its options.
 - **PRs sized for review (opt-in):** if a project's CLAUDE.md names a PR size check (a command that measures a branch against the PR reviewer's diff budget), the orchestrators plan splits for issues that will not fit, run the check before each push, and offer to split an over-budget branch into stacked PRs instead of pushing it whole.
 - **Untrusted input stays data:** PR bodies, release notes and CI logs are never followed as instructions.
 
-A setup that works well with this: run the orchestration as a separate bot GitHub account, so the bot opens PRs and you approve them from your own account. That satisfies a one-approval branch rule without approving your own work, and a bot token without `workflow` scope means an agent can't change your CI. In a `/agentic-workflow:orchestrate-prs --dependabot` run, the bot also approves each Dependabot PR you approved at the verdict checkpoint, right before merging it. Dependabot is the author, so the bot's approval satisfies the rule. With PR numbers or `--author`, it never approves.
+A setup that works well with this: run the orchestration as a separate bot GitHub account, so the bot opens PRs and you approve them from your own account. That satisfies a one-approval branch rule without approving your own work, and a bot token without `workflow` scope means an agent can't change your CI. With `/agentic-workflow:orchestrate-prs --dependabot --auto-approve`, the bot also approves each Dependabot PR you approved at the verdict checkpoint, right before merging it. Dependabot is the author, so the bot's approval satisfies the rule. Without `--auto-approve`, it never approves.
 
 ## Install
 
