@@ -118,7 +118,7 @@ For each approved fix:
 If any PR was marked ignore-major, create one tracking issue that lists the entries, and have one `issue-implementer` add them to `.github/dependabot.yml`. Each entry gets a comment that states the reason and cites its source, matching the existing entries. Review it and open its PR the same way as in step c.
 
 ## 6. Report
-1. Run the `clean-worktrees` script from the repo root (Bash tool, timeout 600000 ms): `node "${CLAUDE_PLUGIN_ROOT}/skills/clean-worktrees/clean-worktrees.mjs"`. Do this automatically, without asking.
+1. Run the `clean-worktrees` script from the repo root (Bash tool, timeout 600000 ms): `node "${CLAUDE_PLUGIN_ROOT}/skills/clean-worktrees/clean-worktrees.mjs" --no-local-branches`. Do this automatically, without asking.
 2. Show a final table: PR · outcome (merged / closed / superseded by #M / waiting / failed) · link. Then list:
    - issues created, with a `/agentic-workflow:orchestrate-issue <N>` line for each deferred upgrade
    - PRs that are still waiting on a rebase or CI
@@ -128,7 +128,7 @@ If any PR was marked ignore-major, create one tracking issue that lists the entr
 - Never merge, close, comment, push, create issues or PRs, edit labels, or approve PRs without approval at a checkpoint. Approval covers only the actions listed at that checkpoint.
 - Approve PRs only in an `--auto-approve` run, and only bot-app-authored PRs approved for merge (step 5b). Never approve a PR opened by a person or by the session's account, including the fix PRs this skill opens.
 - Never push to a Dependabot branch. Fixes go on a new branch.
-- Never run destructive git commands (force push, reset --hard, branch deletion, `git worktree remove --force`). The one exception is the `clean-worktrees` script.
+- Never run destructive git commands (force push, reset --hard, branch deletion, `git worktree remove --force`). The one exception is the `clean-worktrees` script, run with `--no-local-branches`.
 - Never edit lockfiles or manifests yourself. Subagents make changes, and Dependabot rebases its own PRs.
 - Only remove worktrees this run's implementers created.
 - Dependabot PRs don't need a tracking issue. Every PR this skill opens does, and its body starts with `Closes #<issue>`.

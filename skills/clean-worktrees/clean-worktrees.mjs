@@ -11,7 +11,18 @@
 // `worktree-agent-*` branch that is not checked out and is an ancestor of the default branch is
 // deleted with `git branch -d` (which itself refuses unmerged branches).
 //
+// Then local branches whose pull request is done: after `git fetch --prune`, a local branch is
+// deleted only when ALL of these hold:
+//   - its upstream branch is gone from the remote
+//   - it is not the default branch, not a worktree-agent-* branch, and not checked out anywhere
+//   - GitHub (`gh`) has no open pull request from it, and a merged or closed one whose head commit
+//     is exactly the branch's local tip (so nothing local is unpushed)
+// Squash merges leave such a branch unmerged in git's eyes, so it is deleted with `git branch -D`;
+// the report lists each deleted tip so `git branch <name> <sha>` can restore it. Without `gh`, or
+// when the fetch fails, nothing is deleted.
+//
 // Usage: node clean-worktrees.mjs [--dry-run] [--grace-minutes N] [--root DIR] [--no-branches]
+//                                 [--no-local-branches]
 
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -29,6 +40,7 @@ const dryRun = flag('--dry-run');
 const graceMinutes = Number(opt('--grace-minutes', '15'));
 const root = path.resolve(opt('--root', path.join(os.homedir(), '.claude', 'worktrees')));
 const doBranches = !flag('--no-branches');
+const doLocalBranches = doBranches && !flag('--no-local-branches');
 
 if (!Number.isFinite(graceMinutes) || graceMinutes < 0) {
   console.error('--grace-minutes must be a non-negative number');
@@ -37,9 +49,19 @@ if (!Number.isFinite(graceMinutes) || graceMinutes < 0) {
 
 const norm = (p) => path.resolve(p).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
 
+// Never wait on a credential prompt: this script also runs unattended.
+const quietEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0', GH_PROMPT_DISABLED: '1' };
+
 function run(cmd, cmdArgs, cwd) {
   try {
-    return execFileSync(cmd, cmdArgs, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    return execFileSync(cmd, cmdArgs, {
+      cwd,
+      env: quietEnv,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      maxBuffer: 64 * 1024 * 1024,
+      timeout: 120_000,
+    });
   } catch {
     return null;
   }
@@ -137,6 +159,7 @@ if (fs.existsSync(root)) {
 
 // ---- branches ----
 const branches = { deleted: [], kept: [] };
+const local = { deleted: [], kept: [], notes: [] };
 const repoTop = doBranches ? run('git', ['rev-parse', '--show-toplevel'])?.trim() : null;
 
 if (repoTop) {
@@ -170,6 +193,100 @@ if (repoTop) {
       branches.kept.push(`${b}  (git branch -d refused)`);
     }
   }
+
+  if (doLocalBranches) cleanLocalBranches(base, headRef, checkedOut);
+}
+
+function cleanLocalBranches(base, headRef, checkedOut) {
+  const remote = headRef ? headRef.split('/')[0] : 'origin';
+  const defaultName = base ? base.replace(new RegExp(`^${remote}/`), '') : 'main';
+
+  // A dry run changes nothing, so it reads the remote state of the last fetch.
+  if (dryRun) {
+    local.notes.push('not fetched (dry run): upstreams as of the last fetch');
+  } else if (run('git', ['fetch', '--prune', '--quiet', remote], repoTop) === null) {
+    local.notes.push(`git fetch --prune ${remote} failed; no local branch deleted`);
+    return;
+  }
+
+  const gone = (
+    run(
+      'git',
+      [
+        'for-each-ref',
+        '--format=%(refname:short)%09%(objectname)%09%(upstream:short)%09%(upstream:track)',
+        'refs/heads',
+      ],
+      repoTop,
+    ) ?? ''
+  )
+    .split(/\r?\n/)
+    .filter(Boolean)
+    .map((line) => {
+      const [name, sha, upstream, track] = line.split('\t');
+      return { name, sha, upstream, track };
+    })
+    .filter(
+      (b) =>
+        b.upstream &&
+        b.track === '[gone]' &&
+        b.name !== defaultName &&
+        !b.name.startsWith('worktree-agent-'),
+    );
+  if (!gone.length) return;
+
+  // One call for the recent pull requests; a branch not among them is looked up on its own.
+  const prFields = 'number,state,headRefName,headRefOid';
+  const listed = run(
+    'gh',
+    ['pr', 'list', '--state', 'all', '--limit', '1000', '--json', prFields],
+    repoTop,
+  );
+  if (listed === null) {
+    local.notes.push('gh is not available or not signed in; no local branch deleted');
+    return;
+  }
+  const byHead = new Map();
+  for (const pr of JSON.parse(listed)) {
+    if (!byHead.has(pr.headRefName)) byHead.set(pr.headRefName, []);
+    byHead.get(pr.headRefName).push(pr);
+  }
+
+  for (const b of gone) {
+    if (checkedOut.has(b.name)) {
+      local.kept.push(`${b.name}  (checked out in a worktree)`);
+      continue;
+    }
+    let prs = byHead.get(b.name);
+    if (!prs) {
+      const one = run(
+        'gh',
+        ['pr', 'list', '--state', 'all', '--head', b.name, '--json', prFields],
+        repoTop,
+      );
+      prs = one === null ? [] : JSON.parse(one);
+    }
+    const open = prs.find((pr) => pr.state === 'OPEN');
+    const done = prs.find(
+      (pr) => (pr.state === 'MERGED' || pr.state === 'CLOSED') && pr.headRefOid === b.sha,
+    );
+    if (open) {
+      local.kept.push(`${b.name}  (pull request #${open.number} is open)`);
+    } else if (!prs.length) {
+      local.kept.push(`${b.name}  (upstream gone, but no pull request found)`);
+    } else if (!done) {
+      local.kept.push(`${b.name}  (local tip differs from the pull request's last pushed commit)`);
+    } else {
+      const what = `${b.name}  (#${done.number} ${done.state.toLowerCase()}; tip ${b.sha.slice(0, 12)})`;
+      if (dryRun) {
+        local.deleted.push(`${what} [dry run]`);
+      } else if (run('git', ['branch', '-D', b.name], repoTop) !== null) {
+        local.deleted.push(what);
+      } else {
+        local.kept.push(`${b.name}  (git branch -D refused)`);
+      }
+    }
+  }
 }
 
 // ---- report ----
@@ -183,12 +300,18 @@ section('Failed folders', results.failed);
 if (repoTop) {
   section('Deleted branches', branches.deleted);
   section('Kept branches', branches.kept);
+  section('Deleted local branches (restore with: git branch <name> <tip>)', local.deleted);
+  section('Kept local branches', local.kept);
+  section('Local branch notes', local.notes);
 }
 const nothing =
   !results.removed.length &&
   !results.kept.length &&
   !results.failed.length &&
   !branches.deleted.length &&
-  !branches.kept.length;
+  !branches.kept.length &&
+  !local.deleted.length &&
+  !local.kept.length &&
+  !local.notes.length;
 if (nothing) console.log('Nothing to clean.');
 process.exit(results.failed.length ? 1 : 0);
