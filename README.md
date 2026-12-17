@@ -13,7 +13,7 @@ I built it for my own platform, [six7swe](https://github.com/raymanguino/six7swe
 | `/agentic-workflow:orchestrate-epic <epic#>` | Plans an epic's sub-issues into dependency waves, runs each wave's issues in parallel, reviews every change, and opens one PR per issue |
 | `/agentic-workflow:orchestrate-issue <issue#>` | The same flow for a single issue outside an epic |
 | `/agentic-workflow:orchestrate-prs --dependabot` | Triages a batch of dependency-update PRs, deep-reviews majors and CI failures, then merges, fixes, defers, ignores or closes each one |
-| `/agentic-workflow:clean-worktrees` | Removes orphaned agent worktree folders and merged `worktree-agent-*` branches, with safety checks in a script |
+| `/agentic-workflow:clean-worktrees` | Removes orphaned agent worktree folders, merged `worktree-agent-*` branches, and local branches whose pull request is merged or closed, with safety checks in a script |
 
 Every skill takes `-h` for its options.
 
@@ -37,7 +37,7 @@ Every skill takes `-h` for its options.
 
 ## Guardrails
 
-- **Human approval at the points that are hard to undo:** the plan, each push and PR, and each next wave. The orchestrators never merge their own work, force-push, reset or delete branches. The one exception is the cleanup script, which deletes only merged `worktree-agent-*` branches with `git branch -d`.
+- **Human approval at the points that are hard to undo:** the plan, each push and PR, and each next wave. The orchestrators never merge their own work, force-push, reset or delete branches. The one exception is the cleanup script: run by an orchestrator, it deletes only merged `worktree-agent-*` branches with `git branch -d`. Run on its own, it also deletes local branches whose pull request is merged or closed and whose tip is exactly the commit that pull request last pushed, and prints each tip so the branch can be restored.
 - **Least privilege per agent:** reviewers can only read; the implementer edits and runs checks only inside its own worktree, and never pushes.
 - **Bounded loops:** at most three issues per wave and two review-fix rounds. An agent that goes off scope or stalls is stopped and reported, not retried.
 - **PRs sized for review (opt-in):** if a project's CLAUDE.md names a PR size check (a command that measures a branch against the PR reviewer's diff budget), the orchestrators plan splits for issues that will not fit, run the check before each push, and offer to split an over-budget branch into stacked PRs instead of pushing it whole.
@@ -63,4 +63,6 @@ Requirements:
 ## Notes
 
 - The worktree cleanup exists because on Windows `git worktree remove` can unregister a worktree but leave locked `node_modules` files behind. The script never touches a registered worktree, a folder modified in the last 15 minutes, or a folder a running process references. Run it with `--dry-run` first to see what it would remove.
+- The local-branch pass exists because squash merges leave every merged feature branch unmerged in git's eyes, so `git branch -d` never removes them. It needs `gh`, and it deletes only after `git fetch --prune` shows the upstream gone. A branch with an open pull request, no pull request, or commits the pull request never received is kept. `--no-local-branches` skips the pass.
+- To run it without thinking about it, call the script from a `SessionStart` hook in your user settings, throttled to once a day per repository.
 - When something an agent produces looks wrong, fix the issue description, the skill or your `CLAUDE.md` rather than the code. A fix to the spec corrects every later run.

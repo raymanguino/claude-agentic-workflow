@@ -72,11 +72,11 @@ Don't poll. You'll be notified when it finishes.
    - `git push -u origin <branch>`
    - `gh pr create --base <base> --head <branch>`, with a body that includes `Closes #N`, a short summary, and the test results
 3. **Clean up the worktree.** Once the branch is pushed and the PR is open, run `git worktree remove <worktree path>` without `--force`, using the path from the implementer's report. Keep the branch. Then run `git worktree prune`. If the removal fails (for example, because of uncommitted changes), leave the worktree in place and report its path. If nothing was pushed, leave the worktree alone.
-4. **Clean up orphans.** Run the `clean-worktrees` script from the repo root (Bash tool, timeout 600000 ms): `node "${CLAUDE_PLUGIN_ROOT}/skills/clean-worktrees/clean-worktrees.mjs"`. On Windows, `git worktree remove` often unregisters a worktree but leaves locked `node_modules` files behind. The script removes those folders and merged `worktree-agent-*` branches, and keeps anything registered, recently modified, or in use. Do this step automatically, without asking.
+4. **Clean up orphans.** Run the `clean-worktrees` script from the repo root (Bash tool, timeout 600000 ms): `node "${CLAUDE_PLUGIN_ROOT}/skills/clean-worktrees/clean-worktrees.mjs" --no-local-branches`. On Windows, `git worktree remove` often unregisters a worktree but leaves locked `node_modules` files behind. The script removes those folders and merged `worktree-agent-*` branches, and keeps anything registered, recently modified, or in use. Do this step automatically, without asking.
 5. Report the PR URL, whether the worktree was removed, and the cleanup result.
 
 ## Rules
 - Never push, open PRs, edit issues, or merge without explicit approval at the checkpoint.
-- Never run destructive git commands (force push, reset --hard, branch deletion, `git worktree remove --force`). The one exception is the `clean-worktrees` script, which deletes merged `worktree-agent-*` branches with `git branch -d`.
+- Never run destructive git commands (force push, reset --hard, branch deletion, `git worktree remove --force`). The one exception is the `clean-worktrees` script, which deletes merged `worktree-agent-*` branches with `git branch -d`. Run it with `--no-local-branches`: pruning the user's other local branches is the standalone skill's job, not an orchestrator's.
 - Only remove the worktree this run's implementer created. Never touch other registered worktrees. Orphaned folders, which git no longer tracks, are handled by the `clean-worktrees` script only.
 - If the implementer goes off scope or stalls, stop it, report, and ask.
